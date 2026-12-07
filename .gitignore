@@ -1,0 +1,22 @@
+# Virtual environments
+.venv/
+venv/
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Packaging and build artifacts
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Testing and tooling caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS / editor artifacts
+.DS_Store
