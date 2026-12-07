@@ -3,23 +3,21 @@
 ## 1. Project Overview & Current Status
 - **Project**: Pakko — a full-screen Linux terminal software manager (TUI + thin CLI) for Fedora supporting `dnf`, `Flatpak`, and `tarball` adoption.
 - **Authoritative Specification**: `PROJECT.md` (read-only).
-- **Overall Status**: **Phase 0 Completed** (Tasks 0.1–0.5 completed and verified; no Git commit created yet; awaiting owner authorization for Phase 1 or initial commit/push).
+- **Overall Status**: **Phase 1 Completed** (Phase 0 committed and pushed at `34dd2ed`; Phase 1 foundation contracts implemented and all 20 tests passing; awaiting authorization for Phase 2).
 
 ## 2. Current Development Phase
-- **Completed Phase**: Phase 0 — Skeleton
-- **Goal**: Create a project that installs and runs, doing nothing yet.
+- **Completed Phase**: Phase 1 — Foundation contracts (the base)
+- **Goal**: The shared types everything else depends on. No real logic yet.
 - **Completion Criteria** (from `PROJECT.md`):
-  1. `pip install -e .` works. — **PASS**
-  2. `pakko --version` prints the application version (`0.1.0`). — **PASS**
-  3. `pytest` executes successfully (with `tests/test_version.py`, exits with code 0). — **PASS**
-- **Next Authorized Phase**: Phase 1 — Foundation contracts (Not Started; awaiting owner authorization).
+  - DB tests pass (create, insert, list, delete, status change) using a temp directory. — **PASS**
+- **Next Authorized Phase**: Phase 2 — Flatpak backend (Not Started; awaiting owner authorization).
 
 ## 3. Phase-Wise Progress
 
 | Phase | Name | Status |
 |---|---|---|
 | Phase 0 | Skeleton | Completed |
-| Phase 1 | Foundation contracts (the base) | Not Started |
+| Phase 1 | Foundation contracts (the base) | Completed |
 | Phase 2 | Flatpak backend | Not Started |
 | Phase 3 | dnf backend | Not Started |
 | Phase 4 | Cache and fuzzy search | Not Started |
@@ -34,125 +32,79 @@
 ## 4. Task Checklist
 
 ### Phase 0 — Skeleton
-- **Task 0.1 — Git initialization, remote inspection/configuration, and `.gitignore`**: **Completed**
-  - **Verification command**: `git ls-remote git@github.com:AquaA1/Pakko.git`
-  - **Verification result**: Exited with code `0` and empty output (remote exists and has no refs/commits).
-  - **Verification command**: `git status && git branch -a && git remote -v`
-  - **Verification result**: Exited with code `0`. Confirmed branch `main`, no commits yet, and `origin` set to `git@github.com:AquaA1/Pakko.git` (fetch/push).
-- **Task 0.2 — Create `WORK.md` using the approved structure**: **Completed**
-  - **Verification command**: File inspection / `git status` after creation.
-  - **Verification result**: `WORK.md` created at repository root and tracked as untracked in `git status`.
-- **Task 0.3 — Python packaging (`pyproject.toml` and project-local `.venv`)**: **Completed**
-  - **Verification command**: `python3 -m venv .venv`
-  - **Verification result**: Exited with code `0`; created `/home/vanilla/Desktop/AntiGravity/Pakko/.venv` (`Python 3.14.10`).
-  - **Verification command**: `.venv/bin/python -m pip install -e ".[dev]"`
-  - **Verification result**: Exited with code `0`; installed `pakko-0.1.0` (editable) and `pytest-9.2.0`.
-- **Task 0.4 — Python package skeleton, minimal CLI, and `tests/test_version.py`**: **Completed**
-  - **Verification command**: `find pakko tests -type f -exec wc -c {} + | sort`
-  - **Verification result**: Exited with code `0`; confirmed all 20 skeleton files are 0 bytes, `pakko/__init__.py` is 22 bytes, `pakko/cli.py` is 450 bytes, and `tests/test_version.py` is 83 bytes.
-- **Task 0.5 — Phase 0 final acceptance audit**: **Completed**
-  - **Verification command**: `source .venv/bin/activate && python -m pip install -e .`
-  - **Verification result**: Exited with code `0`; `Successfully installed pakko-0.1.0`.
-  - **Verification command**: `source .venv/bin/activate && python -c "import pakko; print(pakko.__version__)" && pakko --version && pytest`
-  - **Verification result**: Exited with code `0`; printed `0.1.0`, `pakko 0.1.0`, and `1 passed in 0.01s`.
-  - **Verification command**: `git status --ignored && git branch -a && git remote -v && git ls-files`
-  - **Verification result**: Exited with code `0`; confirmed branch `main` (no commits), empty index, `origin` → `git@github.com:AquaA1/Pakko.git`, and `.venv/`, `.pytest_cache/`, `pakko.egg-info/`, `pakko/__pycache__/`, `tests/__pycache__/` ignored.
+- **Task 0.1–0.5**: **Completed** (committed as `34dd2ed9aa3a1e99758c039cdf452afc984d9532`, pushed to `origin/main`).
+
+### Phase 1 — Foundation Contracts
+- **Task 1.1 — `pakko/models.py`**: **Completed**
+  - Implemented `Source`, `Origin`, `AppStatus` (`str, Enum`), `Package`, and `InstalledApp` dataclasses with enum coercion/validation.
+  - **Verification**: `tests/test_models.py` (3/3 passed).
+- **Task 1.2 — `pakko/paths.py`**: **Completed**
+  - Implemented `PakkoPaths` and `get_paths(home: Path | None = None)` for `~/.cache/pakko/`, `~/.local/share/pakko/`, `~/.config/pakko/`, and derived file paths.
+  - **Verification**: `tests/test_paths.py` (3/3 passed).
+- **Task 1.3 — `pakko/config.py`**: **Completed**
+  - Implemented `Config` (`source_priority=(Source.DNF, Source.FLATPAK)`, `cache_ttl_hours=24`, `theme="default"`), `load_config()`, and `save_config()` using stdlib `json`.
+  - **Verification**: `tests/test_config.py` (4/4 passed).
+- **Task 1.4 — `pakko/backends/base.py`**: **Completed**
+  - Implemented `Backend(ABC)` with `source`, `search()`, `install()`, `remove()`, `list_installed()`, and default `refresh_index()`.
+  - **Verification**: `tests/test_backend_base.py` (3/3 passed).
+- **Task 1.5 — `pakko/db.py`**: **Completed**
+  - Implemented `Database` over built-in `sqlite3` with `apps` schema, `UNIQUE (source, source_id)`, parameterized queries, `add()`, `get()`, `get_by_source()`, `list()`, `update()`, `delete()`, `set_status()`, `mark_missing()`, `mark_ok()`, `DuplicateAppError`, and `AppNotFoundError`.
+  - **Verification**: `tests/test_db.py` (6/6 passed).
 
 ## 5. Files Changed & Reasons
 
 | File | Action | Reason |
 |---|---|---|
-| `.gitignore` | Created | Ignore `.venv/`, Python caches (`__pycache__/`, `*.py[cod]`), packaging artifacts (`*.egg-info/`, `build/`, `dist/`), `.pytest_cache/`, and OS files. |
-| `WORK.md` | Created / Updated | Live development progress tracker per approved structure; updated with Task 0.5 final acceptance audit. |
-| `pyproject.toml` | Created | PEP 517 `setuptools` packaging config, dynamic version from `pakko.__version__`, `pakko = "pakko.cli:main"` entry point, `dev` extra (`pytest`), and `pytest` `testpaths = ["tests"]`. |
-| `pakko/__init__.py` | Created | Package root defining `__version__ = "0.1.0"`. |
-| `pakko/cli.py` | Created | Minimal `argparse` CLI exposing `main()` and `pakko --version`. |
-| `pakko/models.py`, `pakko/paths.py`, `pakko/config.py`, `pakko/db.py`, `pakko/cache.py`, `pakko/search.py`, `pakko/fetch.py`, `pakko/services.py` | Created | Empty Phase 0 core skeleton modules per Section 4 of `PROJECT.md`. |
-| `pakko/backends/__init__.py`, `pakko/backends/base.py`, `pakko/backends/dnf.py`, `pakko/backends/flatpak.py`, `pakko/backends/tarball.py` | Created | Empty Phase 0 backend skeleton modules per Section 4 of `PROJECT.md`. |
-| `pakko/tui/__init__.py`, `pakko/tui/app.py`, `pakko/tui/panels.py`, `pakko/tui/modals.py`, `pakko/tui/styles.tcss`, `pakko/tui/themes.py` | Created | Empty Phase 0 TUI skeleton files per Section 4 of `PROJECT.md`. |
-| `tests/__init__.py` | Created | Test package marker. |
-| `tests/test_version.py` | Created | Minimal deterministic smoke test verifying `pakko` import and `pakko.__version__ == "0.1.0"`. |
+| `pakko/models.py` | Modified (implemented) | Shared `Source`, `Origin`, `AppStatus`, `Package`, and `InstalledApp` models. |
+| `pakko/paths.py` | Modified (implemented) | Centralized testable filesystem paths (`PakkoPaths`, `get_paths()`). |
+| `pakko/config.py` | Modified (implemented) | JSON-backed `Config`, `load_config()`, `save_config()`, and `dnf > flatpak` defaults. |
+| `pakko/backends/base.py` | Modified (implemented) | Abstract `Backend` contract for all package sources. |
+| `pakko/db.py` | Modified (implemented) | SQLite `apps` table and CRUD/status operations with injectable DB path. |
+| `tests/test_models.py` | Created | Unit tests for enums, dataclasses, defaults, and validation. |
+| `tests/test_paths.py` | Created | Unit tests for path resolution with `tmp_path` and mocked `Path.home()`. |
+| `tests/test_config.py` | Created | Unit tests for config defaults, JSON round-trip, and validation errors. |
+| `tests/test_backend_base.py` | Created | Contract tests for `Backend` ABC and default `refresh_index()`. |
+| `tests/test_db.py` | Created | Unit tests for DB schema, CRUD, status changes, duplicates, missing IDs, and persistence. |
+| `WORK.md` | Updated | Recorded Phase 0 checkpoint commit and Phase 1 implementation and verification. |
 
-*(Note: `PROJECT.md` was already present and was not modified.)*
+*(Note: `PROJECT.md` was not modified.)*
 
-## 6. Final Project Structure
-```text
-Pakko/
-├── .gitignore
-├── PROJECT.md
-├── WORK.md
-├── pyproject.toml
-├── pakko/
-│   ├── __init__.py
-│   ├── cache.py
-│   ├── cli.py
-│   ├── config.py
-│   ├── db.py
-│   ├── fetch.py
-│   ├── models.py
-│   ├── paths.py
-│   ├── search.py
-│   ├── services.py
-│   ├── backends/
-│   │   ├── __init__.py
-│   │   ├── base.py
-│   │   ├── dnf.py
-│   │   ├── flatpak.py
-│   │   └── tarball.py
-│   └── tui/
-│       ├── __init__.py
-│       ├── app.py
-│       ├── modals.py
-│       ├── panels.py
-│       ├── styles.tcss
-│       └── themes.py
-└── tests/
-    ├── __init__.py
-    └── test_version.py
-```
-*(Local ignored directories: `.venv/`, `.pytest_cache/`, `pakko.egg-info/`, `pakko/__pycache__/`, `tests/__pycache__/`.)*
+## 6. Implementation Notes
+- All Phase 1 modules use Python standard library only (`dataclasses`, `enum`, `pathlib`, `json`, `abc`, `collections.abc`, `datetime`, `sqlite3`).
+- `apps` table enforces `UNIQUE (source, source_id)` and `CHECK` constraints on `source`, `origin`, and `status`.
+- Core modules have zero imports from `pakko.tui`.
 
 ## 7. Tests & Verification Results
-- `source .venv/bin/activate && python -m pip install -e .` → exit `0` (`Successfully installed pakko-0.1.0`).
-- `source .venv/bin/activate && python -c "import pakko; print(pakko.__version__)"` → exit `0` (`0.1.0`).
-- `source .venv/bin/activate && pakko --version` → exit `0` (`pakko 0.1.0`).
-- `source .venv/bin/activate && pytest` → exit `0` (`1 passed in 0.01s`, `tests/test_version.py::test_version`).
-- `find pakko tests -type f -exec wc -c {} + | sort` → exit `0` (all 20 skeleton files verified 0 bytes).
-- `git status --ignored && git branch -a && git remote -v && git ls-files` → exit `0` (branch `main`, no commits, empty index, `origin` → `git@github.com:AquaA1/Pakko.git`, ignored artifacts verified).
+- `source .venv/bin/activate && pytest -v` → exit `0` (`20 passed in 0.06s`):
+  - `tests/test_backend_base.py`: 3 passed
+  - `tests/test_config.py`: 4 passed
+  - `tests/test_db.py`: 6 passed
+  - `tests/test_models.py`: 3 passed
+  - `tests/test_paths.py`: 3 passed
+  - `tests/test_version.py`: 1 passed
+- `pakko --version` → exit `0` (`pakko 0.1.0`).
+- `python -c "import pakko.models, pakko.paths, pakko.config, pakko.backends.base, pakko.db, pakko.cli; print('imports ok')"` → exit `0` (`imports ok`).
+- `rg -n "tui" pakko/models.py pakko/paths.py pakko/config.py pakko/backends/base.py pakko/db.py` → no matches.
 
 ## 8. Known Issues & Limitations
-- `python -m pip install -e .` uses PEP 517 build isolation by default and requires network access to PyPI when `setuptools` is not cached locally.
-- No Git commit has been created yet; all files remain untracked in the working tree awaiting owner authorization to commit/push.
+- None blocking. `pip install -e .` requires network access outside the sandbox when `setuptools` build-isolation dependencies are not cached locally.
 
 ## 9. Architectural Decisions
-Locked/finalized decisions for Phase 0 (approved by project owner):
-1. Initial version: `0.1.0` (single source of truth in `pakko/__init__.py`).
-2. Minimal automated smoke test in `tests/test_version.py` so `pytest` exits with code `0`.
-3. Project-local `.venv` at `/home/vanilla/Desktop/AntiGravity/Pakko/.venv`.
-4. `setuptools` for PEP 517 packaging.
-5. Minimal Phase 0 dependencies (`pytest` as development-only optional dependency).
-6. Never force-push or overwrite existing remote history.
-7. `WORK.md` uses task statuses `Not Started`, `In Progress`, `Blocked`, and `Completed`, with actual verification commands and results for completed tasks.
+1. Used `str, Enum` for `Source`, `Origin`, and `AppStatus` for clean SQLite/JSON serialization and strict validation.
+2. Used stdlib `json` in `config.py` (`config.json`) to avoid external config dependencies in Phase 1.
+3. Enforced `UNIQUE (source, source_id)` in `apps` and raised explicit `DuplicateAppError` / `AppNotFoundError` exceptions.
+4. Made `Database(db_path=...)` and `get_paths(home=...)` injectable so tests never touch the user's home directory.
 
 ## 10. Git Information
-- **Branch**: `main` (unborn / no commits yet)
-- **Remote**: `origin` → `git@github.com:AquaA1/Pakko.git` (empty remote)
-- **Git Index**: Empty (`git ls-files` returns no staged/tracked files)
-- **Latest commit**: None (no commit or push performed)
+- **Branch**: `main`
+- **Remote**: `origin` → `git@github.com:AquaA1/Pakko.git`
+- **Phase 0 Commit**: `34dd2ed9aa3a1e99758c039cdf452afc984d9532` (`chore: initialize Pakko project skeleton`, pushed to `origin/main`)
+- **Phase 1 Commit**: Pending final commit/push at end of Phase 1 checkpoint.
 
 ## 11. Immediate Next Steps
-1. Await owner authorization to create the initial Git commit/push (if desired) and/or begin **Phase 1 — Foundation contracts**.
+1. Await owner authorization to begin **Phase 2 — Flatpak backend**.
 
-## 12. AI Agent Handoff Notes (Phase 1)
-- **Phase 0 is complete and verified.**
-- **Environment**: Activate `/home/vanilla/Desktop/AntiGravity/Pakko/.venv` (`Python 3.14.10`, `pakko 0.1.0` editable, `pytest 9.2.0`).
-- **Phase 1 scope** (from `PROJECT.md`, Section 6):
-  - `pakko/models.py`: `Package`, `InstalledApp`, `Source`
-  - `pakko/paths.py` and `pakko/config.py`: defaults, source priority `dnf > flatpak`
-  - `pakko/backends/base.py`: abstract backend interface (`search()`, `install()`, `remove()`, `list_installed()`, `refresh_index()`)
-  - `pakko/db.py`: SQLite schema creation (`apps` table), add / get / list / delete / mark-missing
-  - **Done when**: DB tests pass (create, insert, list, delete, status change) using a temp directory.
-- **Strict constraints**:
-  - `PROJECT.md` is read-only.
-  - Core logic must never import `pakko.tui` (`TUI → Core`).
-  - Do not start Phase 1 until explicitly authorized by the project owner.
+## 12. AI Agent Handoff Notes (Phase 2)
+- Phase 1 foundation contracts (`models.py`, `paths.py`, `config.py`, `backends/base.py`, `db.py`) are complete and verified.
+- Next phase is **Phase 2 — Flatpak backend** (`pakko/backends/flatpak.py`, reusable subprocess wrapper with timeouts and streamed output, parser tests with saved sample output, and Flathub search/install/remove verification).
+- Keep `PROJECT.md` read-only and preserve `TUI → Core` dependency direction.
