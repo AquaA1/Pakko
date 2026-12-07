@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS apps (
 """
 
 
+def _is_unique_constraint_error(exc: sqlite3.IntegrityError) -> bool:
+    """Return True only when IntegrityError was caused by a UNIQUE constraint."""
+    error_name = getattr(exc, "sqlite_errorname", None)
+    if error_name is not None:
+        return error_name == "SQLITE_CONSTRAINT_UNIQUE"
+    return "UNIQUE constraint failed" in str(exc)
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -63,8 +71,12 @@ class Database:
         self.db_path = Path(db_path) if db_path is not None else get_paths().db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(self.db_path)
-        self._conn.row_factory = sqlite3.Row
-        self.init_schema()
+        try:
+            self._conn.row_factory = sqlite3.Row
+            self.init_schema()
+        except Exception:
+            self._conn.close()
+            raise
 
     def __enter__(self) -> "Database":
         return self
@@ -107,9 +119,11 @@ class Database:
                     ),
                 )
         except sqlite3.IntegrityError as exc:
-            raise DuplicateAppError(
-                f"App already tracked for {app.source.value}:{app.source_id}"
-            ) from exc
+            if _is_unique_constraint_error(exc):
+                raise DuplicateAppError(
+                    f"App already tracked for {app.source.value}:{app.source_id}"
+                ) from exc
+            raise
 
         return InstalledApp(
             id=cursor.lastrowid,
@@ -202,9 +216,11 @@ class Database:
                     ),
                 )
         except sqlite3.IntegrityError as exc:
-            raise DuplicateAppError(
-                f"App already tracked for {app.source.value}:{app.source_id}"
-            ) from exc
+            if _is_unique_constraint_error(exc):
+                raise DuplicateAppError(
+                    f"App already tracked for {app.source.value}:{app.source_id}"
+                ) from exc
+            raise
 
         if cursor.rowcount == 0:
             raise AppNotFoundError(f"No tracked app found with id={app.id}")

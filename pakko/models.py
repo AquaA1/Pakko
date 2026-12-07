@@ -36,6 +36,8 @@ class Package:
     description: str = ""
 
     def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("Package name must be a non-empty string")
         if not isinstance(self.source, Source):
             object.__setattr__(self, "source", Source(self.source))
 
@@ -57,6 +59,10 @@ class InstalledApp:
     id: int | None = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("InstalledApp name must be a non-empty string")
+        if not isinstance(self.source_id, str) or not self.source_id.strip():
+            raise ValueError("InstalledApp source_id must be a non-empty string")
         if not isinstance(self.source, Source):
             self.source = Source(self.source)
         if not isinstance(self.origin, Origin):

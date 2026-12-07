@@ -3,7 +3,7 @@
 ## 1. Project Overview & Current Status
 - **Project**: Pakko — a full-screen Linux terminal software manager (TUI + thin CLI) for Fedora supporting `dnf`, `Flatpak`, and `tarball` adoption.
 - **Authoritative Specification**: `PROJECT.md` (read-only).
-- **Overall Status**: **Phase 1 Completed** (Phase 0 committed and pushed at `34dd2ed`; Phase 1 foundation contracts implemented and all 20 tests passing; awaiting authorization for Phase 2).
+- **Overall Status**: **Phase 1 Completed & Hardened** (Phase 0 committed at `34dd2ed`; Phase 1 committed at `4f3c0ff`; Phase 1 hardening patch verified with 25/25 tests passing; awaiting authorization for Phase 2).
 
 ## 2. Current Development Phase
 - **Completed Phase**: Phase 1 — Foundation contracts (the base)
@@ -37,19 +37,24 @@
 ### Phase 1 — Foundation Contracts
 - **Task 1.1 — `pakko/models.py`**: **Completed**
   - Implemented `Source`, `Origin`, `AppStatus` (`str, Enum`), `Package`, and `InstalledApp` dataclasses with enum coercion/validation.
-  - **Verification**: `tests/test_models.py` (3/3 passed).
+  - **Verification**: `tests/test_models.py` (4/4 passed).
 - **Task 1.2 — `pakko/paths.py`**: **Completed**
   - Implemented `PakkoPaths` and `get_paths(home: Path | None = None)` for `~/.cache/pakko/`, `~/.local/share/pakko/`, `~/.config/pakko/`, and derived file paths.
   - **Verification**: `tests/test_paths.py` (3/3 passed).
 - **Task 1.3 — `pakko/config.py`**: **Completed**
   - Implemented `Config` (`source_priority=(Source.DNF, Source.FLATPAK)`, `cache_ttl_hours=24`, `theme="default"`), `load_config()`, and `save_config()` using stdlib `json`.
-  - **Verification**: `tests/test_config.py` (4/4 passed).
+  - **Verification**: `tests/test_config.py` (6/6 passed).
 - **Task 1.4 — `pakko/backends/base.py`**: **Completed**
   - Implemented `Backend(ABC)` with `source`, `search()`, `install()`, `remove()`, `list_installed()`, and default `refresh_index()`.
   - **Verification**: `tests/test_backend_base.py` (3/3 passed).
 - **Task 1.5 — `pakko/db.py`**: **Completed**
   - Implemented `Database` over built-in `sqlite3` with `apps` schema, `UNIQUE (source, source_id)`, parameterized queries, `add()`, `get()`, `get_by_source()`, `list()`, `update()`, `delete()`, `set_status()`, `mark_missing()`, `mark_ok()`, `DuplicateAppError`, and `AppNotFoundError`.
-  - **Verification**: `tests/test_db.py` (6/6 passed).
+  - **Verification**: `tests/test_db.py` (8/8 passed).
+- **Task 1.6 — Phase 1 hardening patch**: **Completed**
+  - Narrowed `sqlite3.IntegrityError` handling in `Database.add()`/`Database.update()` to classify only `SQLITE_CONSTRAINT_UNIQUE` (with Python 3.10 fallback) as `DuplicateAppError`, and closed DB connection if `init_schema()` fails.
+  - Tightened `Config` / `load_config()` validation (rejected `bool` TTL, non-list/tuple or empty `source_priority`, blank `theme`) and made `save_config()` atomic (`NamedTemporaryFile` + `os.fsync` + `os.replace`).
+  - Added non-empty/non-whitespace validation for `Package.name`, `InstalledApp.name`, and `InstalledApp.source_id`.
+  - **Verification**: `source .venv/bin/activate && pytest -v` (25/25 passed in 0.07s).
 
 ## 5. Files Changed & Reasons
 
@@ -75,11 +80,11 @@
 - Core modules have zero imports from `pakko.tui`.
 
 ## 7. Tests & Verification Results
-- `source .venv/bin/activate && pytest -v` → exit `0` (`20 passed in 0.06s`):
+- `source .venv/bin/activate && pytest -v` → exit `0` (`25 passed in 0.07s`):
   - `tests/test_backend_base.py`: 3 passed
-  - `tests/test_config.py`: 4 passed
-  - `tests/test_db.py`: 6 passed
-  - `tests/test_models.py`: 3 passed
+  - `tests/test_config.py`: 6 passed
+  - `tests/test_db.py`: 8 passed
+  - `tests/test_models.py`: 4 passed
   - `tests/test_paths.py`: 3 passed
   - `tests/test_version.py`: 1 passed
 - `pakko --version` → exit `0` (`pakko 0.1.0`).
@@ -99,7 +104,8 @@
 - **Branch**: `main`
 - **Remote**: `origin` → `git@github.com:AquaA1/Pakko.git`
 - **Phase 0 Commit**: `34dd2ed9aa3a1e99758c039cdf452afc984d9532` (`chore: initialize Pakko project skeleton`, pushed to `origin/main`)
-- **Phase 1 Commit**: Pending final commit/push at end of Phase 1 checkpoint.
+- **Phase 1 Commit**: `4f3c0ff236a64d3f65d6bfb1a0c2933d1d98ba96` (`feat: implement Pakko foundation contracts`, pushed to `origin/main`)
+- **Phase 1 Hardening Commit**: Pending commit/push (`fix: harden Phase 1 foundation contracts`).
 
 ## 11. Immediate Next Steps
 1. Await owner authorization to begin **Phase 2 — Flatpak backend**.

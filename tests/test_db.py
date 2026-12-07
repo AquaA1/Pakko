@@ -32,7 +32,51 @@ def test_db_initializes_apps_schema(tmp_path: Path) -> None:
     ]
 
 
-def test_db_add_get_and_list(tmp_path: Path) -> None:
+def test_db_path_supports_str_and_default_home(monkeypatch, tmp_path: Path) -> None:
+    str_path = str(tmp_path / "string_path.db")
+    with Database(str_path) as db_str:
+        assert db_str.db_path == Path(str_path)
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    with Database() as db_default:
+        assert db_default.db_path == tmp_path / ".local" / "share" / "pakko" / "pakko.db"
+        assert db_default.db_path.exists()
+
+
+def test_db_closes_connection_when_init_schema_fails(
+    monkeypatch, tmp_path: Path
+) -> None:
+    closed = False
+    real_connect = sqlite3.connect
+
+    class TrackingConnection:
+        def __init__(self, conn: sqlite3.Connection) -> None:
+            self._conn = conn
+
+        def __getattr__(self, item: str):
+            return getattr(self._conn, item)
+
+        def close(self) -> None:
+            nonlocal closed
+            closed = True
+            self._conn.close()
+
+    def fake_connect(path: Path):
+        return TrackingConnection(real_connect(path))
+
+    def broken_init(self) -> None:
+        raise RuntimeError("schema boom")
+
+    monkeypatch.setattr("pakko.db.sqlite3.connect", fake_connect)
+    monkeypatch.setattr(Database, "init_schema", broken_init)
+
+    with pytest.raises(RuntimeError, match="schema boom"):
+        Database(tmp_path / "broken.db")
+
+    assert closed is True
+
+
+def test_db_add_get_and_list_filters(tmp_path: Path) -> None:
     db_file = tmp_path / "pakko.db"
     with Database(db_file) as db:
         added_dnf = db.add(
@@ -50,6 +94,16 @@ def test_db_add_get_and_list(tmp_path: Path) -> None:
                 source_id="org.blender.Blender",
                 version="4.2",
                 origin=Origin.IMPORTED,
+                status=AppStatus.MISSING,
+            )
+        )
+        added_flatpak_ok = db.add(
+            InstalledApp(
+                name="GIMP",
+                source=Source.FLATPAK,
+                source_id="org.gimp.GIMP",
+                version="2.10",
+                status=AppStatus.OK,
             )
         )
 
@@ -61,8 +115,10 @@ def test_db_add_get_and_list(tmp_path: Path) -> None:
         assert db.get_by_source(Source.DNF, "nonexistent") is None
 
         all_apps = db.list()
-        assert [a.name for a in all_apps] == ["Blender", "Neovim"]
+        assert [a.name for a in all_apps] == ["Blender", "GIMP", "Neovim"]
         assert db.list(source=Source.DNF) == [added_dnf]
+        assert db.list(source=Source.FLATPAK, status=AppStatus.MISSING) == [added_flatpak]
+        assert db.list(source=Source.FLATPAK, status=AppStatus.OK) == [added_flatpak_ok]
 
 
 def test_db_update_and_missing_update(tmp_path: Path) -> None:
@@ -120,15 +176,24 @@ def test_db_delete_and_status_changes(tmp_path: Path) -> None:
         assert ok_app.status is AppStatus.OK
 
         assert db.mark_missing(9999) is False
+        assert db.mark_ok(9999) is False
+        assert db.set_status(9999, AppStatus.MISSING) is False
+
         assert db.delete(app.id) is True
         assert db.get(app.id) is None
         assert db.delete(app.id) is False
 
 
-def test_db_duplicate_record_raises(tmp_path: Path) -> None:
+def test_db_duplicate_and_non_unique_integrity_errors(tmp_path: Path) -> None:
     db_file = tmp_path / "pakko.db"
     with Database(db_file) as db:
-        db.add(InstalledApp(name="GIMP", source=Source.FLATPAK, source_id="org.gimp.GIMP"))
+        first = db.add(
+            InstalledApp(name="GIMP", source=Source.FLATPAK, source_id="org.gimp.GIMP")
+        )
+        second = db.add(
+            InstalledApp(name="Krita", source=Source.FLATPAK, source_id="org.kde.krita")
+        )
+
         with pytest.raises(DuplicateAppError):
             db.add(
                 InstalledApp(
@@ -137,6 +202,17 @@ def test_db_duplicate_record_raises(tmp_path: Path) -> None:
                     source_id="org.gimp.GIMP",
                 )
             )
+
+        second.source_id = first.source_id
+        with pytest.raises(DuplicateAppError):
+            db.update(second)
+
+        # Non-unique IntegrityError (NOT NULL violation) must not become DuplicateAppError
+        bad_app = InstalledApp(name="Valid", source=Source.DNF, source_id="valid")
+        bad_app.name = None  # type: ignore[assignment]
+        with pytest.raises(sqlite3.IntegrityError) as exc_info:
+            db.add(bad_app)
+        assert not isinstance(exc_info.value, DuplicateAppError)
 
 
 def test_db_persistence_across_connections(tmp_path: Path) -> None:
