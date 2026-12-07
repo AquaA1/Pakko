@@ -3,14 +3,14 @@
 ## 1. Project Overview & Current Status
 - **Project**: Pakko — a full-screen Linux terminal software manager (TUI + thin CLI) for Fedora supporting `dnf`, `Flatpak`, and `tarball` adoption.
 - **Authoritative Specification**: `PROJECT.md` (read-only).
-- **Overall Status**: **Phase 1 Completed & Hardened** (Phase 0 committed at `34dd2ed`; Phase 1 committed at `4f3c0ff`; Phase 1 hardening patch verified with 25/25 tests passing; awaiting authorization for Phase 2).
+- **Overall Status**: **Phase 2 Completed** (Phase 0 at `34dd2ed`, Phase 1 at `4f3c0ff`, Phase 1 hardening at `1acb423`; Phase 2 Flatpak backend implemented and all 39 tests passing; awaiting authorization for Phase 3).
 
 ## 2. Current Development Phase
-- **Completed Phase**: Phase 1 — Foundation contracts (the base)
-- **Goal**: The shared types everything else depends on. No real logic yet.
+- **Completed Phase**: Phase 2 — Flatpak backend
+- **Goal**: First real backend, because it needs no sudo.
 - **Completion Criteria** (from `PROJECT.md`):
-  - DB tests pass (create, insert, list, delete, status change) using a temp directory. — **PASS**
-- **Next Authorized Phase**: Phase 2 — Flatpak backend (Not Started; awaiting owner authorization).
+  - Search Flathub, list installed, install/remove command execution, and parser tested against saved sample output. — **PASS** (39/39 unit tests + read-only `Flatpak 1.18.6` `list_installed` & `search` checks passed)
+- **Next Authorized Phase**: Phase 3 — dnf backend (Not Started; awaiting owner authorization).
 
 ## 3. Phase-Wise Progress
 
@@ -18,7 +18,7 @@
 |---|---|---|
 | Phase 0 | Skeleton | Completed |
 | Phase 1 | Foundation contracts (the base) | Completed |
-| Phase 2 | Flatpak backend | Not Started |
+| Phase 2 | Flatpak backend | Completed |
 | Phase 3 | dnf backend | Not Started |
 | Phase 4 | Cache and fuzzy search | Not Started |
 | Phase 5 | Services (install / remove with tracking) | Not Started |
@@ -56,6 +56,14 @@
   - Added non-empty/non-whitespace validation for `Package.name`, `InstalledApp.name`, and `InstalledApp.source_id`.
   - **Verification**: `source .venv/bin/activate && pytest -v` (25/25 passed in 0.07s).
 
+### Phase 2 — Flatpak Backend
+- **Task 2.1 — `pakko/backends/_subprocess.py`**: **Completed**
+  - Implemented reusable `run_command()` and `stream_command()` (no shell, argument lists, `threading.Timer` timeout enforcement, `CommandError`, `CommandNotFoundError`, `CommandTimeoutError`).
+  - **Verification**: `tests/test_subprocess.py` (6/6 passed).
+- **Task 2.2 — `pakko/backends/flatpak.py`**: **Completed**
+  - Implemented `FlatpakBackend(Backend)` (`search()`, `list_installed()`, `install()`, `remove()`), `parse_search_output()`, and `parse_installed_output()`.
+  - **Verification**: `tests/test_flatpak_backend.py` (8/8 passed) and read-only real `flatpak` checks (`Flatpak 1.18.6`).
+
 ## 5. Files Changed & Reasons
 
 | File | Action | Reason |
@@ -70,7 +78,11 @@
 | `tests/test_config.py` | Created | Unit tests for config defaults, JSON round-trip, and validation errors. |
 | `tests/test_backend_base.py` | Created | Contract tests for `Backend` ABC and default `refresh_index()`. |
 | `tests/test_db.py` | Created | Unit tests for DB schema, CRUD, status changes, duplicates, missing IDs, and persistence. |
-| `WORK.md` | Updated | Recorded Phase 0 checkpoint commit and Phase 1 implementation and verification. |
+| `WORK.md` | Updated | Recorded Phase 0–2 progress, tests, and verification results. |
+| `pakko/backends/_subprocess.py` | Created | Reusable subprocess runner (`run_command`, `stream_command`) with timeouts, streamed output, and structured errors. |
+| `pakko/backends/flatpak.py` | Modified (implemented) | `FlatpakBackend` implementing `search`, `list_installed`, `install`, and `remove` via `flatpak` CLI. |
+| `tests/test_subprocess.py` | Created | Unit tests for `run_command`, `stream_command`, timeouts, missing binaries, and non-zero exits. |
+| `tests/test_flatpak_backend.py` | Created | Unit tests for Flatpak output parsing, runtime filtering, command construction, streaming, and errors. |
 
 *(Note: `PROJECT.md` was not modified.)*
 
@@ -78,21 +90,32 @@
 - All Phase 1 modules use Python standard library only (`dataclasses`, `enum`, `pathlib`, `json`, `abc`, `collections.abc`, `datetime`, `sqlite3`).
 - `apps` table enforces `UNIQUE (source, source_id)` and `CHECK` constraints on `source`, `origin`, and `status`.
 - Core modules have zero imports from `pakko.tui`.
+- **Flatpak commands used**:
+  - Search: `flatpak search --columns=name,description,application,version,branch,remotes <query>`
+  - List installed: `flatpak list --app --columns=name,application,version,branch,origin,installation`
+  - Install: `flatpak install -y --noninteractive <app_id>`
+  - Remove: `flatpak uninstall -y --noninteractive <app_id>`
+- **Parser & timeout design**: Piped `flatpak` output is tab-separated (`\t`) without headers or truncation; `parse_search_output()` and `parse_installed_output()` skip malformed/empty lines and filter known runtime/theme prefixes (`org.freedesktop.Platform`, `org.gnome.Platform`, `org.kde.Platform`, `org.gtk.Gtk3theme.`, etc.). `stream_command()` uses a `threading.Timer` watchdog so silent hangs are killed at `timeout`.
 
 ## 7. Tests & Verification Results
-- `source .venv/bin/activate && pytest -v` → exit `0` (`25 passed in 0.07s`):
+- `source .venv/bin/activate && pytest -v` → exit `0` (`39 passed in 0.23s`):
   - `tests/test_backend_base.py`: 3 passed
   - `tests/test_config.py`: 6 passed
   - `tests/test_db.py`: 8 passed
+  - `tests/test_flatpak_backend.py`: 8 passed
   - `tests/test_models.py`: 4 passed
   - `tests/test_paths.py`: 3 passed
+  - `tests/test_subprocess.py`: 6 passed
   - `tests/test_version.py`: 1 passed
+- Real read-only Flatpak checks (`Flatpak 1.18.6`):
+  - `FlatpakBackend().list_installed()` → `4` apps (`com.google.AndroidStudio`, `com.mattjakeman.ExtensionManager`, `com.obsproject.Studio`, `org.localsend.localsend_app`).
+  - `FlatpakBackend().search('firefox')` → `19` packages (first: `org.mozilla.firefox`).
 - `pakko --version` → exit `0` (`pakko 0.1.0`).
 - `python -c "import pakko.models, pakko.paths, pakko.config, pakko.backends.base, pakko.db, pakko.cli; print('imports ok')"` → exit `0` (`imports ok`).
 - `rg -n "tui" pakko/models.py pakko/paths.py pakko/config.py pakko/backends/base.py pakko/db.py` → no matches.
 
 ## 8. Known Issues & Limitations
-- None blocking. `pip install -e .` requires network access outside the sandbox when `setuptools` build-isolation dependencies are not cached locally.
+- None blocking. Real `install`/`remove` execution against Flathub was not run in automated tests to avoid modifying the host system (verified via mocked `stream_command` tests). `pip install -e .` requires network access outside the sandbox when `setuptools` build-isolation dependencies are not cached locally.
 
 ## 9. Architectural Decisions
 1. Used `str, Enum` for `Source`, `Origin`, and `AppStatus` for clean SQLite/JSON serialization and strict validation.
@@ -105,12 +128,13 @@
 - **Remote**: `origin` → `git@github.com:AquaA1/Pakko.git`
 - **Phase 0 Commit**: `34dd2ed9aa3a1e99758c039cdf452afc984d9532` (`chore: initialize Pakko project skeleton`, pushed to `origin/main`)
 - **Phase 1 Commit**: `4f3c0ff236a64d3f65d6bfb1a0c2933d1d98ba96` (`feat: implement Pakko foundation contracts`, pushed to `origin/main`)
-- **Phase 1 Hardening Commit**: Pending commit/push (`fix: harden Phase 1 foundation contracts`).
+- **Phase 1 Hardening Commit**: `1acb423f64ff536ea411e73ae4ef84a762d0c343` (`fix: harden Phase 1 foundation contracts`, pushed to `origin/main`)
+- **Phase 2 Commit**: Pending commit/push (`feat: implement Flatpak backend`).
 
 ## 11. Immediate Next Steps
-1. Await owner authorization to begin **Phase 2 — Flatpak backend**.
+1. Await owner authorization to begin **Phase 3 — dnf backend**.
 
-## 12. AI Agent Handoff Notes (Phase 2)
-- Phase 1 foundation contracts (`models.py`, `paths.py`, `config.py`, `backends/base.py`, `db.py`) are complete and verified.
-- Next phase is **Phase 2 — Flatpak backend** (`pakko/backends/flatpak.py`, reusable subprocess wrapper with timeouts and streamed output, parser tests with saved sample output, and Flathub search/install/remove verification).
+## 12. AI Agent Handoff Notes (Phase 3)
+- Phase 2 (`pakko/backends/_subprocess.py` and `pakko/backends/flatpak.py`) is complete and verified.
+- Next phase is **Phase 3 — dnf backend** (`pakko/backends/dnf.py`), which can reuse `pakko/backends/_subprocess.py` (`run_command`, `stream_command`).
 - Keep `PROJECT.md` read-only and preserve `TUI → Core` dependency direction.
