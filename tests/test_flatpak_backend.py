@@ -54,6 +54,28 @@ def test_parse_search_output_filters_runtimes_and_malformed_lines() -> None:
     assert packages[2].version == ""
 
 
+def test_parse_search_output_preserves_duplicates_unicode_and_minimal_columns() -> None:
+    output = "\n".join(
+        [
+            "Firefox\tWeb Browser\torg.mozilla.firefox\t159.0.1\tstable\tfedora",
+            "Firefox\tWeb Browser\torg.mozilla.firefox\t159.0.1\tstable\tflathub",
+            "Café — Müller (v2)\t\torg.example.Cafe",
+            "Platform Switcher\tSwitches themes\torg.gnome.PlatformSwitcher\t1.0\tstable\tflathub",
+            "GNOME Platform\tRuntime\torg.gnome.Platform\t47\t47\tflathub",
+        ]
+    )
+    packages = parse_search_output(output)
+    assert [p.source_id for p in packages] == [
+        "org.mozilla.firefox",
+        "org.mozilla.firefox",
+        "org.example.Cafe",
+        "org.gnome.PlatformSwitcher",
+    ]
+    assert packages[2].name == "Café — Müller (v2)"
+    assert packages[2].summary == ""
+    assert packages[2].version == ""
+
+
 def test_parse_search_output_empty_and_no_matches() -> None:
     assert parse_search_output("") == []
     assert parse_search_output("No matches found\n") == []
@@ -71,6 +93,18 @@ def test_parse_installed_output() -> None:
         status=AppStatus.OK,
     )
     assert parse_installed_output("") == []
+
+    minimal = parse_installed_output("Minimal App\torg.example.Minimal\n")
+    assert minimal == [
+        InstalledApp(
+            name="Minimal App",
+            source=Source.FLATPAK,
+            source_id="org.example.Minimal",
+            version="",
+            origin=Origin.IMPORTED,
+            status=AppStatus.OK,
+        )
+    ]
 
 
 def test_flatpak_search_and_list_installed_commands(monkeypatch) -> None:
@@ -158,6 +192,42 @@ def test_flatpak_install_and_remove_commands_and_streaming(monkeypatch) -> None:
         "com.obsproject.Studio",
     ]
     assert remove_lines == ["Downloading...", "Done."]
+
+
+def test_flatpak_install_and_remove_reject_invalid_ids(monkeypatch) -> None:
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("stream_command should not be called for invalid IDs")
+
+    monkeypatch.setattr("pakko.backends.flatpak.stream_command", fail_if_called)
+    backend = FlatpakBackend()
+
+    bad_pkg_flag = Package(
+        name="Bad",
+        version="1.0",
+        summary="Bad",
+        source=Source.FLATPAK,
+        source_id="--assumeyes",
+    )
+    with pytest.raises(ValueError, match="Invalid Flatpak application ID"):
+        backend.install(bad_pkg_flag)
+
+    bad_app_flag = InstalledApp(
+        name="Bad",
+        source=Source.FLATPAK,
+        source_id="-bad",
+    )
+    with pytest.raises(ValueError, match="Invalid Flatpak application ID"):
+        backend.remove(bad_app_flag)
+
+    class BlankIdObj:
+        name = "   "
+        source_id = "   "
+        version = "1.0"
+
+    with pytest.raises(ValueError, match="must not be empty"):
+        backend.install(BlankIdObj())  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="must not be empty"):
+        backend.remove(BlankIdObj())  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(

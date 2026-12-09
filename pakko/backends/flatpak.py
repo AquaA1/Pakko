@@ -9,9 +9,9 @@ _NON_APP_ID_PREFIXES = (
     "org.gnome.Sdk",
     "org.kde.Platform",
     "org.kde.Sdk",
-    "org.gtk.Gtk3theme.",
-    "org.kde.KStyle.",
-    "org.kde.WaylandDecoration.",
+    "org.gtk.Gtk3theme",
+    "org.kde.KStyle",
+    "org.kde.WaylandDecoration",
 )
 
 
@@ -19,7 +19,20 @@ def _is_application_id(app_id: str) -> bool:
     """Return True if app_id looks like a Flatpak application ID rather than a runtime."""
     if not app_id or "." not in app_id:
         return False
-    return not any(app_id.startswith(prefix) for prefix in _NON_APP_ID_PREFIXES)
+    return not any(
+        app_id == prefix or app_id.startswith(prefix + ".")
+        for prefix in _NON_APP_ID_PREFIXES
+    )
+
+
+def _resolve_app_id(source_id: str, name: str) -> str:
+    """Return a validated Flatpak application ID or raise ValueError."""
+    app_id = source_id.strip() or name.strip()
+    if not app_id:
+        raise ValueError("Flatpak application ID must not be empty")
+    if app_id.startswith("-"):
+        raise ValueError(f"Invalid Flatpak application ID: {app_id!r}")
+    return app_id
 
 
 def parse_search_output(output: str) -> list[Package]:
@@ -139,7 +152,7 @@ class FlatpakBackend(Backend):
         *,
         on_output: OutputCallback | None = None,
     ) -> InstalledApp:
-        app_id = package.source_id.strip() or package.name.strip()
+        app_id = _resolve_app_id(package.source_id, package.name)
         stream_command(
             [self.binary, "install", "-y", "--noninteractive", app_id],
             timeout=self.install_timeout,
@@ -160,7 +173,7 @@ class FlatpakBackend(Backend):
         *,
         on_output: OutputCallback | None = None,
     ) -> None:
-        app_id = app.source_id.strip() or app.name.strip()
+        app_id = _resolve_app_id(app.source_id, app.name)
         stream_command(
             [self.binary, "uninstall", "-y", "--noninteractive", app_id],
             timeout=self.install_timeout,

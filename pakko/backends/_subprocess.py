@@ -1,5 +1,7 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+import os
+import signal
 import subprocess
 import threading
 
@@ -40,13 +42,32 @@ class CommandResult:
     stderr: str = ""
 
 
+def _validate_args(args: Sequence[str]) -> list[str]:
+    cmd = list(args)
+    if not cmd or not str(cmd[0]).strip():
+        raise ValueError("Command arguments must not be empty")
+    return cmd
+
+
+def _kill_process_group(proc: subprocess.Popen[str]) -> None:
+    """Terminate the entire process group started for proc, ignoring exited processes."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            if proc.poll() is None:
+                proc.kill()
+        except ProcessLookupError:
+            pass
+
+
 def run_command(
     args: Sequence[str],
     *,
     timeout: float = 30.0,
 ) -> CommandResult:
     """Run a command without a shell, raising CommandError on failure."""
-    cmd = list(args)
+    cmd = _validate_args(args)
     try:
         completed = subprocess.run(
             cmd,
@@ -90,8 +111,8 @@ def stream_command(
     timeout: float = 600.0,
     on_output: OutputCallback | None = None,
 ) -> CommandResult:
-    """Run a command and stream combined output lines to on_output."""
-    cmd = list(args)
+    """Run a command in its own session and stream combined output lines."""
+    cmd = _validate_args(args)
     try:
         proc = subprocess.Popen(
             cmd,
@@ -99,6 +120,7 @@ def stream_command(
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
+            start_new_session=True,
         )
     except FileNotFoundError as exc:
         raise CommandNotFoundError(
@@ -107,12 +129,17 @@ def stream_command(
         ) from exc
 
     lines: list[str] = []
-    timed_out = threading.Event()
+    state_lock = threading.Lock()
+    finished = False
+    timed_out = False
 
     def _on_timeout() -> None:
-        timed_out.set()
-        if proc.poll() is None:
-            proc.kill()
+        nonlocal timed_out
+        with state_lock:
+            if finished:
+                return
+            timed_out = True
+        _kill_process_group(proc)
 
     timer = threading.Timer(timeout, _on_timeout)
     timer.daemon = True
@@ -125,9 +152,13 @@ def stream_command(
             if on_output is not None:
                 on_output(raw_line.rstrip("\r\n"))
         returncode = proc.wait()
+        with state_lock:
+            finished = True
     except BaseException:
+        with state_lock:
+            finished = True
+        _kill_process_group(proc)
         if proc.poll() is None:
-            proc.kill()
             proc.wait()
         raise
     finally:
@@ -136,7 +167,7 @@ def stream_command(
             proc.stdout.close()
 
     output = "".join(lines)
-    if timed_out.is_set():
+    if timed_out and returncode != 0:
         raise CommandTimeoutError(
             f"Command timed out after {timeout}s: {cmd[0]}",
             cmd=cmd,

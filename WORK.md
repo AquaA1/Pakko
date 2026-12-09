@@ -3,7 +3,7 @@
 ## 1. Project Overview & Current Status
 - **Project**: Pakko — a full-screen Linux terminal software manager (TUI + thin CLI) for Fedora supporting `dnf`, `Flatpak`, and `tarball` adoption.
 - **Authoritative Specification**: `PROJECT.md` (read-only).
-- **Overall Status**: **Phase 2 Completed** (Phase 0 at `34dd2ed`, Phase 1 at `4f3c0ff`, Phase 1 hardening at `1acb423`; Phase 2 Flatpak backend implemented and all 39 tests passing; awaiting authorization for Phase 3).
+- **Overall Status**: **Phase 2.1 Hardening Ready for Review** (Phase 0 at `34dd2ed`, Phase 1 at `4f3c0ff`, Phase 1 hardening at `1acb423`, Phase 2 at `af727de`; Phase 2.1 subprocess and Flatpak hardening implemented and verified with 46/46 tests passing; uncommitted changes awaiting independent review).
 
 ## 2. Current Development Phase
 - **Completed Phase**: Phase 2 — Flatpak backend
@@ -63,6 +63,11 @@
 - **Task 2.2 — `pakko/backends/flatpak.py`**: **Completed**
   - Implemented `FlatpakBackend(Backend)` (`search()`, `list_installed()`, `install()`, `remove()`), `parse_search_output()`, and `parse_installed_output()`.
   - **Verification**: `tests/test_flatpak_backend.py` (8/8 passed) and read-only real `flatpak` checks (`Flatpak 1.18.6`).
+- **Task 2.3 — Phase 2.1 subprocess & Flatpak hardening**: **Completed (uncommitted, ready for review)**
+  - Hardened `pakko/backends/_subprocess.py`: `start_new_session=True`, process-group termination via `os.killpg(..., SIGKILL)`, `threading.Lock` + `finished` / `returncode != 0` timeout coordination to prevent false timeouts and timer-thread exceptions, and empty command validation (`ValueError`).
+  - Hardened `pakko/backends/flatpak.py`: tightened `_is_application_id()` prefix boundary checks (`== prefix or startswith(prefix + ".")`) and added `_resolve_app_id()` validation rejecting empty/whitespace and leading-hyphen IDs.
+  - Added regression tests in `tests/test_subprocess.py` (11 tests total) and `tests/test_flatpak_backend.py` (10 tests total).
+  - **Verification**: `source .venv/bin/activate && pytest -v` (46/46 passed in 0.40s).
 
 ## 5. Files Changed & Reasons
 
@@ -79,10 +84,10 @@
 | `tests/test_backend_base.py` | Created | Contract tests for `Backend` ABC and default `refresh_index()`. |
 | `tests/test_db.py` | Created | Unit tests for DB schema, CRUD, status changes, duplicates, missing IDs, and persistence. |
 | `WORK.md` | Updated | Recorded Phase 0–2 progress, tests, and verification results. |
-| `pakko/backends/_subprocess.py` | Created | Reusable subprocess runner (`run_command`, `stream_command`) with timeouts, streamed output, and structured errors. |
-| `pakko/backends/flatpak.py` | Modified (implemented) | `FlatpakBackend` implementing `search`, `list_installed`, `install`, and `remove` via `flatpak` CLI. |
-| `tests/test_subprocess.py` | Created | Unit tests for `run_command`, `stream_command`, timeouts, missing binaries, and non-zero exits. |
-| `tests/test_flatpak_backend.py` | Created | Unit tests for Flatpak output parsing, runtime filtering, command construction, streaming, and errors. |
+| `pakko/backends/_subprocess.py` | Created / Hardened | Reusable subprocess runner (`run_command`, `stream_command`) with process-group lifecycle, lock-guarded timeout, input validation, and structured errors. |
+| `pakko/backends/flatpak.py` | Modified (implemented & hardened) | `FlatpakBackend` (`search`, `list_installed`, `install`, `remove`) with tightened prefix matching and `app_id` validation. |
+| `tests/test_subprocess.py` | Created / Expanded | 11 tests covering `run_command`, `stream_command`, process-group cleanup on timeout/callback/KeyboardInterrupt, timer-race safety, partial output, and empty args. |
+| `tests/test_flatpak_backend.py` | Created / Expanded | 10 tests covering Flatpak parsing, duplicates, Unicode, minimal columns, prefix boundaries, ID validation, streaming, and error propagation. |
 
 *(Note: `PROJECT.md` was not modified.)*
 
@@ -98,15 +103,17 @@
 - **Parser & timeout design**: Piped `flatpak` output is tab-separated (`\t`) without headers or truncation; `parse_search_output()` and `parse_installed_output()` skip malformed/empty lines and filter known runtime/theme prefixes (`org.freedesktop.Platform`, `org.gnome.Platform`, `org.kde.Platform`, `org.gtk.Gtk3theme.`, etc.). `stream_command()` uses a `threading.Timer` watchdog so silent hangs are killed at `timeout`.
 
 ## 7. Tests & Verification Results
-- `source .venv/bin/activate && pytest -v` → exit `0` (`39 passed in 0.23s`):
+- `source .venv/bin/activate && pytest -v tests/test_subprocess.py tests/test_flatpak_backend.py` → exit `0` (`21 passed in 0.33s`).
+- `source .venv/bin/activate && pytest -v` → exit `0` (`46 passed in 0.40s`):
   - `tests/test_backend_base.py`: 3 passed
   - `tests/test_config.py`: 6 passed
   - `tests/test_db.py`: 8 passed
-  - `tests/test_flatpak_backend.py`: 8 passed
+  - `tests/test_flatpak_backend.py`: 10 passed
   - `tests/test_models.py`: 4 passed
   - `tests/test_paths.py`: 3 passed
-  - `tests/test_subprocess.py`: 6 passed
+  - `tests/test_subprocess.py`: 11 passed
   - `tests/test_version.py`: 1 passed
+- `git diff --check` → exit `0` (no whitespace issues).
 - Real read-only Flatpak checks (`Flatpak 1.18.6`):
   - `FlatpakBackend().list_installed()` → `4` apps (`com.google.AndroidStudio`, `com.mattjakeman.ExtensionManager`, `com.obsproject.Studio`, `org.localsend.localsend_app`).
   - `FlatpakBackend().search('firefox')` → `19` packages (first: `org.mozilla.firefox`).
@@ -115,7 +122,8 @@
 - `rg -n "tui" pakko/models.py pakko/paths.py pakko/config.py pakko/backends/base.py pakko/db.py` → no matches.
 
 ## 8. Known Issues & Limitations
-- None blocking. Real `install`/`remove` execution against Flathub was not run in automated tests to avoid modifying the host system (verified via mocked `stream_command` tests). `pip install -e .` requires network access outside the sandbox when `setuptools` build-isolation dependencies are not cached locally.
+- Multi-remote Flatpak ambiguity: `flatpak search` can return an app available on multiple remotes (e.g., `org.mozilla.firefox` on `fedora,flathub`), while `Package` has no remote field yet and `FlatpakBackend.install()` invokes `flatpak install -y --noninteractive <app_id>` without specifying a remote. Design options reported to owner for authorization before changing `Package`.
+- Real `install`/`remove` execution against Flathub was not run in automated tests to avoid modifying the host system (verified via mocked `stream_command` tests). `pip install -e .` requires network access outside the sandbox when `setuptools` build-isolation dependencies are not cached locally.
 
 ## 9. Architectural Decisions
 1. Used `str, Enum` for `Source`, `Origin`, and `AppStatus` for clean SQLite/JSON serialization and strict validation.
@@ -129,7 +137,8 @@
 - **Phase 0 Commit**: `34dd2ed9aa3a1e99758c039cdf452afc984d9532` (`chore: initialize Pakko project skeleton`, pushed to `origin/main`)
 - **Phase 1 Commit**: `4f3c0ff236a64d3f65d6bfb1a0c2933d1d98ba96` (`feat: implement Pakko foundation contracts`, pushed to `origin/main`)
 - **Phase 1 Hardening Commit**: `1acb423f64ff536ea411e73ae4ef84a762d0c343` (`fix: harden Phase 1 foundation contracts`, pushed to `origin/main`)
-- **Phase 2 Commit**: Pending commit/push (`feat: implement Flatpak backend`).
+- **Phase 2 Commit**: `af727de2983bb5eda97672b13e63ba4c63aaad54` (`feat: implement Flatpak backend`, pushed to `origin/main`)
+- **Phase 2.1 Hardening**: Uncommitted working tree changes on `main` awaiting independent review.
 
 ## 11. Immediate Next Steps
 1. Await owner authorization to begin **Phase 3 — dnf backend**.
