@@ -7,7 +7,7 @@ name = "pakko"
 dynamic = ["version"]
 description = "A full-screen terminal software manager for Linux"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["rapidfuzz"]
 
 [project.scripts]
 pakko = "pakko.cli:main"
