@@ -9,6 +9,7 @@ from pakko.backends._subprocess import (
 from pakko.backends.flatpak import (
     FlatpakBackend,
     parse_installed_output,
+    parse_remote_ls_output,
     parse_search_output,
 )
 from pakko.models import AppStatus, InstalledApp, Origin, Package, Source
@@ -267,6 +268,85 @@ def test_flatpak_error_propagation(monkeypatch, exc: Exception) -> None:
     with pytest.raises(type(exc)):
         backend.list_installed()
     with pytest.raises(type(exc)):
+        backend.refresh_index()
+    with pytest.raises(type(exc)):
         backend.install(pkg)
     with pytest.raises(type(exc)):
         backend.remove(app)
+
+
+SAMPLE_REMOTE_LS_OUTPUT = "\n".join(
+    [
+        "GNU IceCat\tGNU version of Firefox browser\torg.gnu.icecat\t\tstable\tfedora",
+        "Firefox\tWeb Browser\torg.mozilla.firefox\t159.0.1\tstable\tfedora",
+        "Firefox\tFast, Private & Safe Web Browser\torg.mozilla.firefox\t160.0\tstable\tflathub",
+        "firefox application base\t\torg.mozilla.firefox.BaseApp\t\t22.08\tflathub",
+        "Freedesktop Platform\tRuntime\torg.freedesktop.Platform\t24.08\t24.08\tflathub",
+        "Add Water\tKeep Firefox in fashion\tdev.qwery.AddWater\t1.3\tstable\tflathub",
+        "malformed-line",
+    ]
+)
+
+
+def test_parse_remote_ls_output_dedupes_remotes_and_filters_baseapp() -> None:
+    packages = parse_remote_ls_output(SAMPLE_REMOTE_LS_OUTPUT)
+    assert [p.source_id for p in packages] == [
+        "org.gnu.icecat",
+        "org.mozilla.firefox",
+        "dev.qwery.AddWater",
+    ]
+    # Flathub entry is deterministically preferred over fedora for duplicate app IDs.
+    firefox = packages[1]
+    assert firefox.version == "160.0"
+    assert firefox.summary == "Fast, Private & Safe Web Browser"
+
+
+def test_flatpak_refresh_index_command_and_empty(monkeypatch) -> None:
+    calls: list[tuple[list[str], float]] = []
+
+    def fake_run(args, *, timeout=30.0):
+        calls.append((list(args), timeout))
+        return CommandResult(returncode=0, stdout=SAMPLE_REMOTE_LS_OUTPUT)
+
+    monkeypatch.setattr("pakko.backends.flatpak.run_command", fake_run)
+    backend = FlatpakBackend()
+
+    index = backend.refresh_index()
+    assert len(index) == 3
+    assert calls[0] == (
+        [
+            "flatpak",
+            "remote-ls",
+            "--app",
+            "--cached",
+            "--columns=name,description,application,version,branch,origin",
+        ],
+        120.0,
+    )
+
+    monkeypatch.setattr(
+        "pakko.backends.flatpak.run_command",
+        lambda *a, **kw: CommandResult(returncode=0, stdout=""),
+    )
+    assert backend.refresh_index() == []
+
+
+def test_flatpak_refresh_index_handles_zero_exit_with_stderr_warning(monkeypatch) -> None:
+    import subprocess
+
+    def fake_subprocess_run(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            args=args[0],
+            returncode=0,
+            stdout=SAMPLE_REMOTE_LS_OUTPUT,
+            stderr="error: Unable to load summary from remote fedora: timeout\n",
+        )
+
+    monkeypatch.setattr("pakko.backends._subprocess.subprocess.run", fake_subprocess_run)
+    backend = FlatpakBackend()
+    index = backend.refresh_index()
+    assert [p.source_id for p in index] == [
+        "org.gnu.icecat",
+        "org.mozilla.firefox",
+        "dev.qwery.AddWater",
+    ]

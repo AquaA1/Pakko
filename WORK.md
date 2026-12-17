@@ -3,14 +3,13 @@
 ## 1. Project Overview & Current Status
 - **Project**: Pakko — a full-screen Linux terminal software manager (TUI + thin CLI) for Fedora supporting `dnf`, `Flatpak`, and `tarball` adoption.
 - **Authoritative Specification**: `PROJECT.md` (read-only).
-- **Overall Status**: **Phase 3 Completed** (Phase 0–2.1 committed and pushed through `8234740`; Phase 3 DNF backend implemented and verified with 56/56 unit tests and read-only `dnf5 5.4.9.0` checks; awaiting authorization for Phase 4).
+- **Overall Status**: **Phase 4.1 Audit Corrections Complete (Uncommitted)** (Phase 0–3 committed and pushed through `2b071c9`; Phase 4.1 cache infrastructure and audit corrections verified with 65/65 tests; Phase 4 remains `In Progress` awaiting Phase 4.2 fuzzy search).
 
 ## 2. Current Development Phase
-- **Completed Phase**: Phase 3 — dnf backend
-- **Goal**: Second backend, same interface.
+- **Active Phase**: Phase 4 — Cache and fuzzy search (Phase 4.1 completed, Phase 4.2 not started)
+- **Goal**: Instant search across all sources.
 - **Completion Criteria** (from `PROJECT.md`):
-  - Search, `list_installed` (`--userinstalled`), `install`, `remove`, index export for cache, and parser tested against saved sample output. — **PASS** (56/56 unit tests + read-only `dnf5 5.4.9.0` checks passed)
-- **Next Authorized Phase**: Phase 4 — Cache and fuzzy search (Not Started; awaiting owner authorization).
+  - Search over the full cache returns in under 300 ms warm, typos like "crome" find Chrome, first-run index build shows progress. — **In Progress** (Phase 4.1 cache infrastructure complete; Phase 4.2 `search.py` pending).
 
 ## 3. Phase-Wise Progress
 
@@ -20,7 +19,7 @@
 | Phase 1 | Foundation contracts (the base) | Completed |
 | Phase 2 | Flatpak backend | Completed |
 | Phase 3 | dnf backend | Completed |
-| Phase 4 | Cache and fuzzy search | Not Started |
+| Phase 4 | Cache and fuzzy search | In Progress (Phase 4.1 complete) |
 | Phase 5 | Services (install / remove with tracking) | Not Started |
 | Phase 6 | Fetch (import existing apps) | Not Started |
 | Phase 7 | Tarball adopt | Not Started |
@@ -72,6 +71,13 @@
   - Implemented `DnfBackend(Backend)` (`search()`, `list_installed()`, `install()`, `remove()`, `refresh_index()`), `parse_repoquery_packages()`, and `parse_installed_output()` reusing `run_command()` and `stream_command()`.
   - **Verification**: `tests/test_dnf_backend.py` (10/10 passed) and read-only `dnf5` integration checks (`search`: 2, `list_installed`: 424, `refresh_index`: 57,153).
 
+### Phase 4 — Cache and Fuzzy Search
+- **Task 4.1 — `pakko/cache.py` & `FlatpakBackend.refresh_index()`**: **Completed (uncommitted)**
+  - Implemented `FlatpakBackend.refresh_index()` and `parse_remote_ls_output()` using `flatpak remote-ls --app --cached --columns=name,description,application,version,branch,origin`, filtering `.BaseApp` and deterministically preferring `flathub` for duplicate application IDs.
+  - Implemented `pakko/cache.py` (`PackageCache`, `is_stale()`, `load_cache()`, `save_cache()`, `build_cache()`, `refresh_cache()`, `load_or_refresh_cache()`) with atomic writes, 24h default TTL, progress callback, `-devel`/`-libs`/`-debuginfo`/`-doc` filtering, `(source, name.casefold())` deduplication (preserving both DNF and Flatpak alternatives), strict schema/TTL/aware-datetime validation, and safe failure preservation.
+  - **Verification**: `tests/test_cache.py` (6/6 passed), `tests/test_flatpak_backend.py` (13/13 passed), full suite `pytest -v` (65/65 passed in 0.41s).
+- **Task 4.2 — `pakko/search.py` (fuzzy match, merge, rank, benchmark)**: **Not Started**
+
 ## 5. Files Changed & Reasons
 
 | File | Action | Reason |
@@ -93,6 +99,10 @@
 | `tests/test_flatpak_backend.py` | Created / Expanded | 10 tests covering Flatpak parsing, duplicates, Unicode, minimal columns, prefix boundaries, ID validation, streaming, and error propagation. |
 | `pakko/backends/dnf.py` | Modified (implemented) | `DnfBackend` implementing `search`, `list_installed`, `install`, `remove`, and `refresh_index` via `dnf repoquery`/`install`/`remove`. |
 | `tests/test_dnf_backend.py` | Created | 10 unit tests for DNF parsing, suffix filtering, versions, Unicode, command construction, streaming, index export, and error propagation. |
+| `pakko/backends/flatpak.py` | Modified | Added `FlatpakBackend.refresh_index()`, `parse_remote_ls_output()`, and `.BaseApp` filtering. |
+| `pakko/cache.py` | Modified (implemented) | Local package catalogue cache (`load_cache`, `save_cache`, `is_stale`, `build_cache`, `refresh_cache`, `load_or_refresh_cache`). |
+| `tests/test_flatpak_backend.py` | Modified | Added `parse_remote_ls_output` and `FlatpakBackend.refresh_index` tests. |
+| `tests/test_cache.py` | Created | 6 unit tests for cache build, load/save, TTL freshness, corrupt JSON, atomic writes, failure preservation, deduplication, and empty catalogues. |
 
 *(Note: `PROJECT.md` was not modified.)*
 
@@ -116,12 +126,13 @@
 
 ## 7. Tests & Verification Results
 - `source .venv/bin/activate && pytest -v tests/test_dnf_backend.py` → exit `0` (`10 passed in 0.04s`).
-- `source .venv/bin/activate && pytest -v` → exit `0` (`56 passed in 0.40s`):
+- `source .venv/bin/activate && pytest -v` → exit `0` (`65 passed in 0.41s`):
   - `tests/test_backend_base.py`: 3 passed
+  - `tests/test_cache.py`: 6 passed
   - `tests/test_config.py`: 6 passed
   - `tests/test_db.py`: 8 passed
   - `tests/test_dnf_backend.py`: 10 passed
-  - `tests/test_flatpak_backend.py`: 10 passed
+  - `tests/test_flatpak_backend.py`: 13 passed
   - `tests/test_models.py`: 4 passed
   - `tests/test_paths.py`: 3 passed
   - `tests/test_subprocess.py`: 11 passed
@@ -148,6 +159,7 @@
 2. Used stdlib `json` in `config.py` (`config.json`) to avoid external config dependencies in Phase 1.
 3. Enforced `UNIQUE (source, source_id)` in `apps` and raised explicit `DuplicateAppError` / `AppNotFoundError` exceptions.
 4. Made `Database(db_path=...)` and `get_paths(home=...)` injectable so tests never touch the user's home directory.
+5. **Flatpak application identity (Phase 5 orchestration decision)**: Cached Flatpak entries retain only the 4 `PROJECT.md` fields (`name`, `version`, `summary`, `source`). During Phase 5 (`services.py`), installation of a cached Flatpak `Package` (without `source_id`) will resolve the actual Flatpak application ID via `FlatpakBackend.refresh_index()`, failing clearly if zero or multiple ambiguous matches exist. Ordinary user-facing search must never call `backend.search()`.
 
 ## 10. Git Information
 - **Branch**: `main`
@@ -156,10 +168,11 @@
 - **Phase 1 Commit**: `4f3c0ff236a64d3f65d6bfb1a0c2933d1d98ba96` (`feat: implement Pakko foundation contracts`, pushed to `origin/main`)
 - **Phase 1 Hardening Commit**: `1acb423f64ff536ea411e73ae4ef84a762d0c343` (`fix: harden Phase 1 foundation contracts`, pushed to `origin/main`)
 - **Phase 2.1 Hardening Commit**: `8234740a027a8660388583f47910265eb3e74e0a` (`fix: harden subprocess lifecycle and Flatpak validation`, pushed to `origin/main`)
-- **Phase 3 DNF Backend**: Committed on `main` (`feat: implement DNF backend`).
+- **Phase 3 DNF Backend**: `2b071c9dcb9acdb962d4a69625881e69e892b4c5` (`feat: implement DNF backend`, pushed to `origin/main`).
+- **Phase 4.1 Cache Infrastructure**: Uncommitted working tree changes on `main`.
 
 ## 11. Immediate Next Steps
-1. Await owner authorization to begin **Phase 4 — Cache and fuzzy search**.
+1. Review Phase 4.1 and authorize **Phase 4.2 — Fuzzy search (`pakko/search.py` and `rapidfuzz`)**.
 
 ## 12. AI Agent Handoff Notes (Phase 4)
 - Phase 3 (`pakko/backends/dnf.py`) is implemented and verified on `dnf5 5.4.9.0`.

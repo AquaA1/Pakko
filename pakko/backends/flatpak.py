@@ -19,6 +19,8 @@ def _is_application_id(app_id: str) -> bool:
     """Return True if app_id looks like a Flatpak application ID rather than a runtime."""
     if not app_id or "." not in app_id:
         return False
+    if app_id.endswith(".BaseApp") or ".BaseApp." in app_id:
+        return False
     return not any(
         app_id == prefix or app_id.startswith(prefix + ".")
         for prefix in _NON_APP_ID_PREFIXES
@@ -100,6 +102,46 @@ def parse_installed_output(output: str) -> list[InstalledApp]:
     return apps
 
 
+def parse_remote_ls_output(output: str) -> list[Package]:
+    """Parse tab-separated `flatpak remote-ls --app` output into Package objects.
+
+    Deduplicates duplicate application IDs across remotes deterministically,
+    preferring `flathub` over other origins and otherwise keeping the first entry.
+    """
+    by_app_id: dict[str, tuple[str, Package]] = {}
+    for raw_line in output.splitlines():
+        line = raw_line.rstrip("\r\n")
+        if not line.strip():
+            continue
+
+        parts = line.split("\t")
+        if len(parts) < 3:
+            continue
+
+        name = parts[0].strip()
+        description = parts[1].strip()
+        app_id = parts[2].strip()
+        version = parts[3].strip() if len(parts) > 3 else ""
+        origin = parts[5].strip().lower() if len(parts) > 5 else ""
+
+        if not name or not _is_application_id(app_id):
+            continue
+
+        pkg = Package(
+            name=name,
+            version=version,
+            summary=description,
+            source=Source.FLATPAK,
+            source_id=app_id,
+            description=description,
+        )
+        existing = by_app_id.get(app_id)
+        if existing is None or (existing[0] != "flathub" and origin == "flathub"):
+            by_app_id[app_id] = (origin, pkg)
+
+    return [entry[1] for entry in by_app_id.values()]
+
+
 class FlatpakBackend(Backend):
     """Flatpak package backend using the `flatpak` CLI."""
 
@@ -108,10 +150,12 @@ class FlatpakBackend(Backend):
         *,
         binary: str = "flatpak",
         query_timeout: float = 30.0,
+        index_timeout: float = 120.0,
         install_timeout: float = 600.0,
     ) -> None:
         self.binary = binary
         self.query_timeout = query_timeout
+        self.index_timeout = index_timeout
         self.install_timeout = install_timeout
 
     @property
@@ -179,3 +223,16 @@ class FlatpakBackend(Backend):
             timeout=self.install_timeout,
             on_output=on_output,
         )
+
+    def refresh_index(self) -> list[Package]:
+        result = run_command(
+            [
+                self.binary,
+                "remote-ls",
+                "--app",
+                "--cached",
+                "--columns=name,description,application,version,branch,origin",
+            ],
+            timeout=self.index_timeout,
+        )
+        return parse_remote_ls_output(result.stdout)
